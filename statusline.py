@@ -2,8 +2,8 @@
 # ---------------------------------------------------------------------------
 # Claude Code 自訂狀態列 — Python 版（免相依，用內建 json；免 jq）
 #   單行六組：
-#   🤖 model|effort  🔋 5H%|reset|weekly%  🌿 branch  📊 ctx|%  ⚡ cache當前|總  💰 token|$
-# 與 statusline.sh / statusline.ps1 行為一致。
+#   🤖 model|effort  🔋 5H%|reset|weekly%  🌿 branch  📊 ctx|%  ⚡ cache當前|總 ⏳存活  💰 token|$  📝 session名稱
+# 與 statusline.ps1 行為一致。
 #
 # 效能：transcript 採「增量解析」——快取記住已讀到的位元組位置與各 request 的累計值，
 #       每次只讀新增的行；git branch 與解析結果快取 5 秒（以 session_id 為 key）。
@@ -21,6 +21,16 @@ def human(n):
     if n >= 1_000:
         return "%.1fk" % (n / 1_000)
     return str(n)
+
+
+def fmt_dur(sec):
+    """秒數 → 1d2h / 3h4m / 5m（負數視為 0）"""
+    d = max(0, int(sec))
+    if d >= 86400:
+        return "%dd%dh" % (d // 86400, (d % 86400) // 3600)
+    if d >= 3600:
+        return "%dh%dm" % (d // 3600, (d % 3600) // 60)
+    return "%dm" % (d // 60)
 
 
 def git_branch(cwd, gitwt):
@@ -159,12 +169,15 @@ def main():
 
     cost = float((j.get("cost") or {}).get("total_cost_usd") or 0)
 
-    # ---- rate limits（即時值，僅 Pro/Max 訂閱且 session 首個回應後才有）----
+    # ---- rate limits（即時值，僅 Pro/Max 訂閱且 session 首個回應後才有；5H / 週 可能各自缺）----
     rl = j.get("rate_limits") or {}
     r5 = rl.get("five_hour") or {}
-    r5pct   = r5.get("used_percentage")
-    r5reset = r5.get("resets_at")
-    r7pct   = (rl.get("seven_day") or {}).get("used_percentage")
+    r7 = rl.get("seven_day") or {}
+    r5pct, r5reset = r5.get("used_percentage"), r5.get("resets_at")
+    r7pct, r7reset = r7.get("used_percentage"), r7.get("resets_at")
+
+    # ---- prompt cache（v2.1.251+，主對話首個回應後才有）----
+    pc = j.get("prompt_cache") or None
 
     # ---- 快取：git branch + transcript 增量累計（5 秒）----
     cache_file = os.path.join(tempfile.gettempdir(), "cc-statusline-%s-%s" % (CACHE_VER, sid))
@@ -188,8 +201,13 @@ def main():
     tout = sum(v[3] for v in st["g"].values())
 
     # ---- 計算 ----
+    # 累計命中率：優先用官方 prompt_cache.hit_ratio（0~1），舊版沒有時退回 transcript 自算
     td = tin + tcc + tcr
-    tot_hit = tcr * 100 // td if td > 0 else "-"
+    hr = pc.get("hit_ratio") if pc else None
+    if hr is not None:
+        tot_hit = int(float(hr) * 100 + 1e-9)
+    else:
+        tot_hit = tcr * 100 // td if td > 0 else "-"
     sess_tok = tin + tcc + tcr + tout
 
     ctx_h  = human(ctx_tok)
@@ -213,40 +231,52 @@ def main():
     cur_c = hit_color(cur_hit)
     tot_c = hit_color(tot_hit)
 
-    # ---- rate limit：百分比取整、reset 倒數 ----
-    have_rate = r5pct is not None
-    g_rate = ""
-    if have_rate:
-        r5v = round(float(r5pct))
-        r7v = round(float(r7pct)) if r7pct is not None else 0
-        reset_str = "-"
-        if r5reset is not None:
-            diff = int(r5reset) - int(time.time())
-            if diff < 0:
-                diff = 0
-            if diff >= 86400:
-                reset_str = "%dd%dh" % (diff // 86400, (diff % 86400) // 3600)
-            elif diff >= 3600:
-                reset_str = "%dh%dm" % (diff // 3600, (diff % 3600) // 60)
-            else:
-                reset_str = "%dm" % (diff // 60)
-        r5c = usage_color(r5v); r7c = usage_color(r7v)
-
-    # ---- 組裝輸出 ----
     GAP = "  "
     BAR = DIM + "|" + R
+    now = time.time()
+
+    # ---- rate limit：5H% | reset 倒數 | 週%（週用量 ≥80% 時附上週 reset 倒數）----
+    # 只有某一個視窗有資料時就只顯示那個；只有週用量時加 "wk" 標示避免誤認成 5H
+    rate_parts = []
+    if r5pct is not None:
+        v = round(float(r5pct))
+        rate_parts.append(usage_color(v) + "%d%%" % v + R)
+        rate_parts.append(DIM + (fmt_dur(float(r5reset) - now) if r5reset is not None else "-") + R)
+    if r7pct is not None:
+        v = round(float(r7pct))
+        s = ("" if r5pct is not None else DIM + "wk " + R) + usage_color(v) + "%d%%" % v + R
+        if v >= 80 and r7reset is not None:
+            s += DIM + "(" + fmt_dur(float(r7reset) - now) + ")" + R
+        rate_parts.append(s)
+    g_rate = (GAP + "🔋 " + BAR.join(rate_parts)) if rate_parts else ""
+
+    # ---- cache 存活倒數：⏳42m（<5 分鐘變黃）；已過期顯示 🧊cold ----
+    g_exp = ""
+    if pc:
+        exp = pc.get("expires_at")
+        left = (float(exp) - now) if exp is not None else None
+        if pc.get("warm") and left is not None and left > 0:
+            c = YELLOW if left < 300 else DIM
+            g_exp = " " + c + "⏳" + (fmt_dur(left) if left >= 60 else "<1m") + R
+        elif pc.get("caching_observed") and (not pc.get("warm") or (left is not None and left <= 0)):
+            g_exp = " 🧊" + DIM + "cold" + R
+
+    # ---- 組裝輸出 ----
 
     model_seg = (CYAN + model + DIM + "|" + R + CYAN + effort + R) if effort else (CYAN + model + R)
     g_model = "🤖 " + model_seg
-    if have_rate:
-        g_rate = (GAP + "🔋 " + r5c + str(r5v) + "%" + R + BAR + DIM + reset_str + R
-                  + BAR + r7c + str(r7v) + "%" + R)
     g_branch = (GAP + "🌿 " + GREEN + branch + R) if branch else ""
     g_ctx   = GAP + "📊 " + ctx_h + BAR + ctx_c + str(ctx_pct) + "%" + R
-    g_cache = GAP + "⚡ " + cur_c + str(cur_hit) + "%" + R + BAR + tot_c + str(tot_hit) + "%" + R
+    g_cache = GAP + "⚡ " + cur_c + str(cur_hit) + "%" + R + BAR + tot_c + str(tot_hit) + "%" + R + g_exp
     g_token = GAP + "💰 " + MAG + sess_h + R + BAR + YELLOW + cost_fmt + R
 
-    print(g_model + g_rate + g_branch + g_ctx + g_cache + g_token)
+    # session 名稱（/rename、--name 或 AI 產生的標題；預設名稱不會有）：放最後、淡色、超過 20 字截斷
+    sname = " ".join(str(j.get("session_name") or "").split())
+    if len(sname) > 20:
+        sname = sname[:19].rstrip() + "…"
+    g_name = (GAP + "📝 " + DIM + sname + R) if sname else ""
+
+    print(g_model + g_rate + g_branch + g_ctx + g_cache + g_token + g_name)
 
 
 if __name__ == "__main__":

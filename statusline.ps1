@@ -1,8 +1,8 @@
 ﻿# ---------------------------------------------------------------------------
 # Claude Code 自訂狀態列 — PowerShell 版（相容 Windows PowerShell 5.1 與 7+）
 #   單行六組：
-#   🤖 model|effort  🔋 5H%|reset|weekly%  🌿 branch  📊 ctx|%  ⚡ cache當前|總  💰 token|$
-# 與 statusline.py / statusline.sh 行為一致。
+#   🤖 model|effort  🔋 5H%|reset|weekly%  🌿 branch  📊 ctx|%  ⚡ cache當前|總 ⏳存活  💰 token|$  📝 session名稱
+# 與 statusline.py 行為一致。
 #
 # 效能：transcript 採「增量解析」——快取記住已讀到的位元組位置與各 request 的累計值，
 #       每次只讀新增的行；git branch 與解析結果快取 5 秒（以 session_id 為 key）。
@@ -50,10 +50,14 @@ if ($null -ne $cu) {
 
 $cost = [double](Val $j.cost.total_cost_usd 0)
 
-# ---- rate limits（即時值，僅 Pro/Max 訂閱且 session 首個回應後才有）----
+# ---- rate limits（即時值，僅 Pro/Max 訂閱且 session 首個回應後才有；5H / 週 可能各自缺）----
 $r5pct   = $j.rate_limits.five_hour.used_percentage
 $r5reset = $j.rate_limits.five_hour.resets_at
 $r7pct   = $j.rate_limits.seven_day.used_percentage
+$r7reset = $j.rate_limits.seven_day.resets_at
+
+# ---- prompt cache（v2.1.251+，主對話首個回應後才有）----
+$pc = $j.prompt_cache
 
 # ---- 快取：git branch + transcript 增量累計（5 秒）----
 # 快取格式：v2 / offset / transcript 路徑 / branch / 之後每行 key<TAB>i<TAB>cc<TAB>cr<TAB>o
@@ -188,8 +192,12 @@ $tin = 0L; $tcc = 0L; $tcr = 0L; $tout = 0L
 foreach ($v in $st.g.Values) { $tin += $v[0]; $tcc += $v[1]; $tcr += $v[2]; $tout += $v[3] }
 
 # ---- 計算 ----
+# 累計命中率：優先用官方 prompt_cache.hit_ratio（0~1），舊版沒有時退回 transcript 自算
 $td = $tin + $tcc + $tcr
-if ($td -gt 0) { $totHit = [int][math]::Floor($tcr * 100.0 / $td) } else { $totHit = '-' }
+$hr = if ($null -ne $pc) { $pc.hit_ratio } else { $null }
+if ($null -ne $hr) { $totHit = [int][math]::Floor([double]$hr * 100 + 1e-9) }
+elseif ($td -gt 0) { $totHit = [int][math]::Floor($tcr * 100.0 / $td) }
+else { $totHit = '-' }
 $sessTok = $tin + $tcc + $tcr + $tout
 
 function Human($n) {
@@ -220,32 +228,60 @@ function UsageColor($p) {  # 用量越高越紅
     if ($null -eq $p) { return $DIM }
     if ($p -ge 80) { $RED } elseif ($p -ge 50) { $YELLOW } else { $GREEN }
 }
-$haveRate = ($null -ne $r5pct)
-if ($haveRate) {
-    $r5 = [int][math]::Round([double]$r5pct)
-    $r7 = if ($null -ne $r7pct) { [int][math]::Round([double]$r7pct) } else { 0 }
-    $resetStr = '-'
-    if ($null -ne $r5reset) {
-        $now  = [int64][math]::Floor(([DateTimeOffset]::UtcNow).ToUnixTimeSeconds())
-        $diff = [int64]$r5reset - $now
-        if ($diff -lt 0) { $diff = 0 }
-        if     ($diff -ge 86400) { $resetStr = "$([math]::Floor($diff/86400))d$([math]::Floor(($diff%86400)/3600))h" }
-        elseif ($diff -ge 3600)  { $resetStr = "$([math]::Floor($diff/3600))h$([math]::Floor(($diff%3600)/60))m" }
-        else                     { $resetStr = "$([math]::Floor($diff/60))m" }
-    }
-    $r5c = UsageColor $r5
-    $r7c = UsageColor $r7
+function FmtDur($sec) {  # 秒數 → 1d2h / 3h4m / 5m（負數視為 0）
+    $d = [int64][math]::Floor([double]$sec)
+    if ($d -lt 0) { $d = 0 }
+    if     ($d -ge 86400) { "$([math]::Floor($d/86400))d$([math]::Floor(($d%86400)/3600))h" }
+    elseif ($d -ge 3600)  { "$([math]::Floor($d/3600))h$([math]::Floor(($d%3600)/60))m" }
+    else                  { "$([math]::Floor($d/60))m" }
 }
 
 $gap = '  '
 $bar = "$DIM|$R"
+$now = [double]([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) / 1000.0
+
+# 5H% | reset 倒數 | 週%（週用量 ≥80% 時附上週 reset 倒數）
+# 只有某一個視窗有資料時就只顯示那個；只有週用量時加 "wk" 標示避免誤認成 5H
+$rateParts = @()
+if ($null -ne $r5pct) {
+    $v = [int][math]::Round([double]$r5pct)
+    $rateParts += "$(UsageColor $v)$v%$R"
+    $rs = if ($null -ne $r5reset) { FmtDur ([double]$r5reset - $now) } else { '-' }
+    $rateParts += "$DIM$rs$R"
+}
+if ($null -ne $r7pct) {
+    $v = [int][math]::Round([double]$r7pct)
+    $s = if ($null -ne $r5pct) { '' } else { "${DIM}wk $R" }
+    $s += "$(UsageColor $v)$v%$R"
+    if ($v -ge 80 -and $null -ne $r7reset) { $s += "$DIM($(FmtDur ([double]$r7reset - $now)))$R" }
+    $rateParts += $s
+}
+
+# cache 存活倒數：⏳42m（<5 分鐘變黃）；已過期顯示 🧊cold
+$gExp = ''
+if ($null -ne $pc) {
+    $left = if ($null -ne $pc.expires_at) { [double]$pc.expires_at - $now } else { $null }
+    if ($pc.warm -and $null -ne $left -and $left -gt 0) {
+        $c = if ($left -lt 300) { $YELLOW } else { $DIM }
+        $ls = if ($left -ge 60) { FmtDur $left } else { '<1m' }
+        $gExp = " ${c}⏳$ls$R"
+    } elseif ($pc.caching_observed -and (-not $pc.warm -or ($null -ne $left -and $left -le 0))) {
+        $gExp = " 🧊${DIM}cold$R"
+    }
+}
 
 if ($effort) { $modelSeg = "$CYAN$model$DIM|$R$CYAN$effort$R" } else { $modelSeg = "$CYAN$model$R" }
 $gModel = "🤖 $modelSeg"
-if ($haveRate) { $gRate = "$gap🔋 $r5c$r5%$R$bar$DIM$resetStr$R$bar$r7c$r7%$R" } else { $gRate = '' }
+if ($rateParts.Count -gt 0) { $gRate = "$gap🔋 " + ($rateParts -join $bar) } else { $gRate = '' }
 if ($branch) { $gBranch = "$gap🌿 $GREEN$branch$R" } else { $gBranch = '' }
 $gCtx   = "$gap📊 $ctxH$bar$ctxC$ctxPct%$R"
-$gCache = "$gap⚡ $curC$curHit%$R$bar$totC$totHit%$R"
+$gCache = "$gap⚡ $curC$curHit%$R$bar$totC$totHit%$R$gExp"
 $gToken = "$gap💰 $MAG$sessH$R$bar$YELLOW$costFmt$R"
 
-Write-Host "$gModel$gRate$gBranch$gCtx$gCache$gToken"
+# session 名稱（/rename、--name 或 AI 產生的標題；預設名稱不會有）：放最後、淡色、超過 20 字截斷
+$sname = (("$($j.session_name)" -split '\s+') | Where-Object { $_ }) -join ' '
+$si = New-Object System.Globalization.StringInfo $sname
+if ($si.LengthInTextElements -gt 20) { $sname = $si.SubstringByTextElements(0, 19).TrimEnd() + '…' }
+if ($sname) { $gName = "$gap📝 $DIM$sname$R" } else { $gName = '' }
+
+Write-Host "$gModel$gRate$gBranch$gCtx$gCache$gToken$gName"

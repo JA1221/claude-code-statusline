@@ -3,17 +3,18 @@
 在 Claude Code 輸入框下方顯示一行狀態列，單行六組：
 
 ```
-🤖 Opus 4.8|high  🔋 24%|4h30m|81%  🌿 main  📊 142.6k|71%  ⚡ 98%|76%  💰 142.9k|$3.46
+🤖 Opus 4.8|high  🔋 24%|4h30m|81%(2d3h)  🌿 main  📊 142.6k|71%  ⚡ 98%|76% ⏳42m  💰 142.9k|$3.46  📝 Fix login bug
 ```
 
 | 組 | 內容 |
 |----|------|
 | 🤖 | model \| effort |
-| 🔋 | 5 小時用量% \| reset 倒數 \| 週用量%（僅 Claude.ai Pro/Max 訂閱、且 session 有過回應後才出現） |
+| 🔋 | 5 小時用量% \| reset 倒數 \| 週用量%（週用量 ≥80% 時附上週 reset 倒數）。僅 Claude.ai Pro/Max 訂閱、且 session 有過回應後才出現；兩個視窗缺哪個就省略哪個，只剩週用量時顯示為 `wk 81%` |
 | 🌿 | 目前 git branch（不在 repo 時自動省略） |
 | 📊 | context token 數 \| 百分比 |
-| ⚡ | cache 當前命中率 \| 累計命中率 |
+| ⚡ | cache 當前命中率 \| 累計命中率，後面接 cache 存活倒數 `⏳42m`（剩不到 5 分鐘變黃；已過期顯示 `🧊cold`）。累計命中率與倒數需 Claude Code v2.1.251+，舊版自動退回 transcript 自算、不顯示倒數 |
 | 💰 | session 累計 token \| 累計花費（USD） |
+| 📝 | session 名稱（`/rename`、`--name` 或自動產生的對話標題；超過 20 字截斷，沒有名稱時省略） |
 
 顏色會依用量變化（context / 用量越高越紅、cache 命中率越高越綠）。
 
@@ -72,6 +73,12 @@
 [MIT License](LICENSE)：可自由使用、修改、再發佈（包含商業用途），只需保留版權與授權聲明。
 
 ## 更新紀錄
+- **2026-12**
+  - 新增：⚡ 後方顯示 prompt cache 存活倒數（`⏳42m` / `🧊cold`），提醒 cache 快過期。
+  - 新增：週用量 ≥80% 時顯示週額度 reset 倒數。
+  - 新增：最後面顯示 session 名稱 `📝`。
+  - 改進：累計 cache 命中率改用官方 `prompt_cache.hit_ratio`，舊版 Claude Code 自動退回 transcript 自算。
+  - 修正：沒有週用量資料時誤顯示 `0%`；5H / 週 兩個視窗改為各自獨立判斷。
 - **2026-11**
   - 修正：PowerShell 版讀 transcript 時鎖住檔案，造成 Claude Code 出現 EBUSY 警告。
   - 修正：Python 版在 Windows（cp950 等非 UTF-8 系統）輸出 emoji 時當掉、中文路徑讀成亂碼。
