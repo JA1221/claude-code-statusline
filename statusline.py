@@ -215,7 +215,7 @@ def main():
     cost_fmt = "$%.2f" % cost
 
     # ---- 顏色 ----
-    R = "\033[0m"; DIM = "\033[2m"
+    R = "\033[0m"; DIM = "\033[2m"; TXT = "\033[39m"   # DIM 只用於分隔線 / 無資料；文字一律用終端機預設色
     CYAN = "\033[36m"; GREEN = "\033[32m"; YELLOW = "\033[33m"; RED = "\033[31m"; MAG = "\033[35m"
 
     ctx_c = RED if ctx_pct >= 90 else YELLOW if ctx_pct >= 70 else GREEN
@@ -241,12 +241,12 @@ def main():
     if r5pct is not None:
         v = round(float(r5pct))
         rate_parts.append(usage_color(v) + "%d%%" % v + R)
-        rate_parts.append(DIM + (fmt_dur(float(r5reset) - now) if r5reset is not None else "-") + R)
+        rate_parts.append(TXT + (fmt_dur(float(r5reset) - now) if r5reset is not None else "-") + R)
     if r7pct is not None:
         v = round(float(r7pct))
-        s = ("" if r5pct is not None else DIM + "wk " + R) + usage_color(v) + "%d%%" % v + R
+        s = ("" if r5pct is not None else TXT + "wk " + R) + usage_color(v) + "%d%%" % v + R
         if v >= 80 and r7reset is not None:
-            s += DIM + "(" + fmt_dur(float(r7reset) - now) + ")" + R
+            s += TXT + "(" + fmt_dur(float(r7reset) - now) + ")" + R
         rate_parts.append(s)
     g_rate = (GAP + "🔋 " + BAR.join(rate_parts)) if rate_parts else ""
 
@@ -256,10 +256,10 @@ def main():
         exp = pc.get("expires_at")
         left = (float(exp) - now) if exp is not None else None
         if pc.get("warm") and left is not None and left > 0:
-            c = YELLOW if left < 300 else DIM
+            c = YELLOW if left < 300 else TXT
             g_exp = " " + c + "⏳" + (fmt_dur(left) if left >= 60 else "<1m") + R
         elif pc.get("caching_observed") and (not pc.get("warm") or (left is not None and left <= 0)):
-            g_exp = " 🧊" + DIM + "cold" + R
+            g_exp = " 🧊" + TXT + "cold" + R
 
     # ---- 組裝輸出 ----
 
@@ -274,7 +274,7 @@ def main():
     sname = " ".join(str(j.get("session_name") or "").split())
     if len(sname) > 20:
         sname = sname[:19].rstrip() + "…"
-    g_name = (GAP + "📝 " + DIM + sname + R) if sname else ""
+    g_name = (GAP + "📝 " + TXT + sname + R) if sname else ""
 
     print(g_model + g_rate + g_branch + g_ctx + g_cache + g_token + g_name)
 

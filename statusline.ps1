@@ -211,7 +211,7 @@ $costFmt = '${0:0.00}' -f $cost
 
 # ---- 顏色 ----
 $e = [char]27
-$R = "$e[0m"; $DIM = "$e[2m"
+$R = "$e[0m"; $DIM = "$e[2m"; $TXT = "$e[39m"   # DIM 只用於分隔線 / 無資料；文字一律用終端機預設色
 $CYAN = "$e[36m"; $GREEN = "$e[32m"; $YELLOW = "$e[33m"; $RED = "$e[31m"; $MAG = "$e[35m"
 
 if ($ctxPct -ge 90) { $ctxC = $RED } elseif ($ctxPct -ge 70) { $ctxC = $YELLOW } else { $ctxC = $GREEN }
@@ -247,13 +247,13 @@ if ($null -ne $r5pct) {
     $v = [int][math]::Round([double]$r5pct)
     $rateParts += "$(UsageColor $v)$v%$R"
     $rs = if ($null -ne $r5reset) { FmtDur ([double]$r5reset - $now) } else { '-' }
-    $rateParts += "$DIM$rs$R"
+    $rateParts += "$TXT$rs$R"
 }
 if ($null -ne $r7pct) {
     $v = [int][math]::Round([double]$r7pct)
-    $s = if ($null -ne $r5pct) { '' } else { "${DIM}wk $R" }
+    $s = if ($null -ne $r5pct) { '' } else { "${TXT}wk $R" }
     $s += "$(UsageColor $v)$v%$R"
-    if ($v -ge 80 -and $null -ne $r7reset) { $s += "$DIM($(FmtDur ([double]$r7reset - $now)))$R" }
+    if ($v -ge 80 -and $null -ne $r7reset) { $s += "$TXT($(FmtDur ([double]$r7reset - $now)))$R" }
     $rateParts += $s
 }
 
@@ -262,11 +262,11 @@ $gExp = ''
 if ($null -ne $pc) {
     $left = if ($null -ne $pc.expires_at) { [double]$pc.expires_at - $now } else { $null }
     if ($pc.warm -and $null -ne $left -and $left -gt 0) {
-        $c = if ($left -lt 300) { $YELLOW } else { $DIM }
+        $c = if ($left -lt 300) { $YELLOW } else { $TXT }
         $ls = if ($left -ge 60) { FmtDur $left } else { '<1m' }
         $gExp = " ${c}⏳$ls$R"
     } elseif ($pc.caching_observed -and (-not $pc.warm -or ($null -ne $left -and $left -le 0))) {
-        $gExp = " 🧊${DIM}cold$R"
+        $gExp = " 🧊${TXT}cold$R"
     }
 }
 
@@ -282,6 +282,6 @@ $gToken = "$gap💰 $MAG$sessH$R$bar$YELLOW$costFmt$R"
 $sname = (("$($j.session_name)" -split '\s+') | Where-Object { $_ }) -join ' '
 $si = New-Object System.Globalization.StringInfo $sname
 if ($si.LengthInTextElements -gt 20) { $sname = $si.SubstringByTextElements(0, 19).TrimEnd() + '…' }
-if ($sname) { $gName = "$gap📝 $DIM$sname$R" } else { $gName = '' }
+if ($sname) { $gName = "$gap📝 $TXT$sname$R" } else { $gName = '' }
 
 Write-Host "$gModel$gRate$gBranch$gCtx$gCache$gToken$gName"
