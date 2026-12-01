@@ -257,16 +257,16 @@ if ($null -ne $r7pct) {
     $rateParts += $s
 }
 
-# cache 存活倒數：⏳42m（<5 分鐘變黃）；已過期顯示 🧊cold
+# cache 存活倒數：⏳ 42m（<5 分鐘變黃）；已過期顯示 🧊 cold
 $gExp = ''
 if ($null -ne $pc) {
     $left = if ($null -ne $pc.expires_at) { [double]$pc.expires_at - $now } else { $null }
     if ($pc.warm -and $null -ne $left -and $left -gt 0) {
         $c = if ($left -lt 300) { $YELLOW } else { $TXT }
         $ls = if ($left -ge 60) { FmtDur $left } else { '<1m' }
-        $gExp = " ${c}⏳$ls$R"
+        $gExp = " ${c}⏳ $ls$R"
     } elseif ($pc.caching_observed -and (-not $pc.warm -or ($null -ne $left -and $left -le 0))) {
-        $gExp = " 🧊${TXT}cold$R"
+        $gExp = " 🧊 ${TXT}cold$R"
     }
 }
 

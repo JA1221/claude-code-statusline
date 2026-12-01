@@ -250,16 +250,16 @@ def main():
         rate_parts.append(s)
     g_rate = (GAP + "🔋 " + BAR.join(rate_parts)) if rate_parts else ""
 
-    # ---- cache 存活倒數：⏳42m（<5 分鐘變黃）；已過期顯示 🧊cold ----
+    # ---- cache 存活倒數：⏳ 42m（<5 分鐘變黃）；已過期顯示 🧊 cold ----
     g_exp = ""
     if pc:
         exp = pc.get("expires_at")
         left = (float(exp) - now) if exp is not None else None
         if pc.get("warm") and left is not None and left > 0:
             c = YELLOW if left < 300 else TXT
-            g_exp = " " + c + "⏳" + (fmt_dur(left) if left >= 60 else "<1m") + R
+            g_exp = " " + c + "⏳ " + (fmt_dur(left) if left >= 60 else "<1m") + R
         elif pc.get("caching_observed") and (not pc.get("warm") or (left is not None and left <= 0)):
-            g_exp = " 🧊" + TXT + "cold" + R
+            g_exp = " 🧊 " + TXT + "cold" + R
 
     # ---- 組裝輸出 ----
 
